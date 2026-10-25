@@ -32,6 +32,15 @@
   <label for="port">Port</label>
   <input type="number" id="port" min="1" max="65535" value="8765">
   <button id="save">Save</button><span class="msg" id="msg"></span>
+
+  <h3 style="margin-top:24px">Local folders</h3>
+  <p>Off by default. When on, Claude can open files from the folders listed here in a Firefox tab (for example a viewer
+     page you built), served only to this computer at a private address. Only you can change this list: Claude can't
+     open this page. Use full paths, one per line, such as <code>C:\Users\you\tools\lipscan-viewer\dist</code>.
+     Only list folders whose files you trust: web pages in them run like any other page.</p>
+  <label><input type="checkbox" id="localEnabled"> Let Claude open files from these folders</label>
+  <textarea id="localFolders" rows="5" style="width:100%;max-width:520px;font-family:monospace" spellcheck="false"></textarea>
+  <div><button id="saveLocal">Save folders</button><span class="msg" id="localmsg"></span></div>
   <script src="options.js"></script>
 </body>
 </html>

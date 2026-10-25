@@ -5,6 +5,10 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import WebSocket, { WebSocketServer } from "ws";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import http from "node:http";
 
 const PORT = "18765";
 const CODE = "selftest-code-123";
@@ -15,6 +19,7 @@ const check = (name, cond, info = "") => {
   results.push({ name, ok: !!cond });
   console.log(`${cond ? "PASS" : "FAIL"}  ${name}${info ? "  (" + info + ")" : ""}`);
 };
+let localCfg = { enabled: false, folders: [] }; // what the fake add-on reports for Local folders
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const txt = (r) => r.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
 
@@ -49,6 +54,7 @@ function fakeExt(code, { origin = EXT_ORIGIN, port = PORT, legacy = false } = {}
       if (m.cmd === "tabs_list") reply([{ tabId: 7, title: "Fake", url: "https://example.com/", active: true, windowId: 1 }]);
       else if (m.cmd === "screenshot") reply({ data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", width: 1, height: 1, tabId: 7 });
       else if (m.cmd === "click") ws.send(JSON.stringify({ id: m.id, ok: false, error: "boom from page" }));
+      else if (m.cmd === "local_config") reply(localCfg);
       else reply({ echo: m.cmd, args: m.args });
     });
     ws.on("unexpected-response", (req, res) => resolve({ ws, accepted: false, httpStatus: res.statusCode }));
@@ -62,7 +68,7 @@ await sleep(300);
 
 // Protocol and tool metadata
 const { tools } = await client.listTools();
-check("tools/list returns 17 tools", tools.length === 17, tools.map((t) => t.name).join(","));
+check("tools/list returns 18 tools", tools.length === 18, tools.map((t) => t.name).join(","));
 check("every tool has a title and annotations", tools.every((t) => t.title && t.annotations && typeof t.annotations.readOnlyHint === "boolean" && typeof t.annotations.destructiveHint === "boolean"));
 const ro = (n) => tools.find((t) => t.name === n).annotations.readOnlyHint;
 const de = (n) => tools.find((t) => t.name === n).annotations.destructiveHint;
@@ -98,7 +104,7 @@ check("right code from the add-on accepted", good.accepted);
 check("login v2: the bridge proves it knows the code before the add-on trusts it", good.serverProved === true);
 {
   const st = JSON.parse(txt(await client.callTool({ name: "connection_status", arguments: {} })));
-  check("status: reports bridge and add-on versions, secure login, up to date", st.bridge_version === "1.0.6" && st.connected && st.addon_version === "1.0.5" && /secure/.test(st.addon_login) && st.addon_up_to_date === true, JSON.stringify(st).slice(0, 120));
+  check("status: reports bridge and add-on versions, secure login, up to date", st.bridge_version === "1.0.7" && st.connected && st.addon_version === "1.0.5" && /secure/.test(st.addon_login) && st.addon_up_to_date === true, JSON.stringify(st).slice(0, 120));
 }
 const legacyExt = await fakeExt(CODE, { legacy: true });
 check("old add-on login (1.0.3 and earlier) still accepted during the transition", legacyExt.accepted);
@@ -126,6 +132,55 @@ r = await client.callTool({ name: "screenshot", arguments: {} });
 check("screenshot returns an image plus the viewport line", r.content[0].type === "image" && /viewport 1x1 CSS px/.test(txt(r)));
 r = await client.callTool({ name: "click", arguments: { ref: "r1" } });
 check("add-on errors come back as tool errors", r.isError && txt(r).includes("boom from page"));
+{
+  // Local folders: off by default, approved folders only, read-only, local host only, secret key in the address.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-local-"));
+  const ok = path.join(root, "approved");
+  fs.mkdirSync(path.join(ok, "packs", "kerry"), { recursive: true });
+  fs.writeFileSync(path.join(ok, "viewer.html"), "<!doctype html><title>viewer</title>");
+  fs.writeFileSync(path.join(ok, "packs", "kerry", "character.json"), "{\"a\":1}");
+  fs.writeFileSync(path.join(ok, "audio.wav"), Buffer.alloc(1000, 7));
+  fs.writeFileSync(path.join(root, "secret.txt"), "do not serve");
+  const get = (urlPath, headers = {}) => new Promise((resolve) => {
+    const req = http.request({ host: "127.0.0.1", port: +PORT, path: urlPath, headers }, (res) => {
+      let b = ""; res.on("data", (d) => { b += d; }); res.on("end", () => resolve({ status: res.statusCode, body: b, headers: res.headers }));
+    });
+    req.on("error", () => resolve({ status: 0, body: "" }));
+    req.end();
+  });
+  localCfg = { enabled: false, folders: [] };
+  r = await client.callTool({ name: "open_local", arguments: { path: path.join(ok, "viewer.html") } });
+  check("local folders: refused while switched off", r.isError && /Local folders are off/.test(txt(r)), txt(r).slice(0, 70));
+  localCfg = { enabled: true, folders: [ok] };
+  await sleep(3200); // the bridge caches the add-on's setting for up to 3 s
+  r = await client.callTool({ name: "open_local", arguments: { path: path.join(ok, "viewer.html"), params: { pack: path.join(ok, "packs", "kerry"), t: "1.5" } } });
+  const opened = (txt(r).match(/"url": "([^"]+)"/) || [])[1] || "";
+  const u = opened ? new URL(opened) : null;
+  check("local folders: opens an approved file at a private 127.0.0.1 address", !r.isError && u && u.host === `127.0.0.1:${PORT}` && /^\/local\/[0-9a-f]{32}\/0\/viewer\.html$/.test(u.pathname), opened.slice(0, 90));
+  check("local folders: path parameters become addresses, text stays text", u && /\/0\/packs\/kerry\/$/.test(u.searchParams.get("pack") || "") && u.searchParams.get("t") === "1.5", u && u.search);
+  let g = await get(u.pathname);
+  check("local folders: the file is served", g.status === 200 && g.body.includes("<title>viewer</title>") && /text\/html/.test(g.headers["content-type"] || ""), `HTTP ${g.status}`);
+  const key = u.pathname.split("/")[2];
+  g = await get(`/local/${"0".repeat(32)}/0/viewer.html`);
+  check("local folders: a wrong key gets nothing", g.status === 404, `HTTP ${g.status}`);
+  const escapes = [`/local/${key}/0/..%2Fsecret.txt`, `/local/${key}/0/../secret.txt`, `/local/${key}/0/%2E%2E/secret.txt`, `/local/${key}/0/packs%5C..%5C..%5Csecret.txt`, `/local/${key}/1/secret.txt`, `/local/${key}/0/`];
+  const leaked = [];
+  for (const e of escapes) { const x = await get(e); if (x.status === 200 || x.body.includes("do not serve")) leaked.push(`${e} ${x.status}`); }
+  check("local folders: no escaping the folder, no folder listings", leaked.length === 0, leaked.join("; ") || `${escapes.length} attempts refused`);
+  g = await get(u.pathname, { Host: "evil.example:" + PORT });
+  check("local folders: other host names refused (DNS rebinding)", g.status === 403, `HTTP ${g.status}`);
+  g = await get(`/local/${key}/0/audio.wav`, { Range: "bytes=10-19" });
+  check("local folders: range requests for audio seeking", g.status === 206 && g.headers["content-range"] === "bytes 10-19/1000", `HTTP ${g.status} ${g.headers["content-range"]}`);
+  r = await client.callTool({ name: "open_local", arguments: { path: path.join(root, "secret.txt") } });
+  check("local folders: files outside the approved folders refused", r.isError && /isn't inside a folder the user approved/.test(txt(r)));
+  r = await client.callTool({ name: "open_local", arguments: { path: path.join(ok, "viewer.html"), params: { x: path.join(root, "secret.txt") } } });
+  check("local folders: parameters outside the approved folders refused", r.isError && /isn't inside/.test(txt(r)));
+  localCfg = { enabled: false, folders: [] };
+  await sleep(3200);
+  g = await get(u.pathname);
+  check("local folders: switching off stops serving within seconds", g.status === 403, `HTTP ${g.status}`);
+  fs.rmSync(root, { recursive: true, force: true }); // the test's own temporary folder
+}
 {
   // Only http(s) may be opened; everything else is refused in the bridge before reaching the add-on.
   const bad = ["calculator:", "ms-settings:display", "search-ms:query=*.exe", "vscode://file/C:/x", "steam://run/1", "mailto:a@b.c",

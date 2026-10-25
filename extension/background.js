@@ -345,6 +345,12 @@ const commands = {
   },
 };
 
+// Local folders: off unless the user turns them on, and only the folders the user typed into Options.
+commands.local_config = async () => {
+  const { localEnabled = false, localFolders = [] } = await browser.storage.local.get(["localEnabled", "localFolders"]);
+  return { enabled: !!localEnabled, folders: localEnabled ? localFolders : [] };
+};
+
 // Page-level commands handled by content.js
 for (const c of ["read_page", "get_page_text", "find", "click", "type", "key", "scroll", "form_input"]) {
   commands[c] = async (args) => (await content(args.tabId, c, args)).result;
@@ -370,7 +376,7 @@ async function handleRequest(sock, msg) {
     const fn = Object.hasOwn(commands, cmd) ? commands[cmd] : null;
     if (!fn) throw new Error(`Unknown command: ${cmd}`);
     const result = await fn(args);
-    audit({ time: new Date().toISOString(), cmd, url, summary: summarize(cmd, args, result) });
+    if (cmd !== "local_config") audit({ time: new Date().toISOString(), cmd, url, summary: summarize(cmd, args, result) });
     if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ id, ok: true, result }));
   } catch (e) {
     const error = (e && e.message) || String(e);

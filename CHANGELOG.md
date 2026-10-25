@@ -2,6 +2,21 @@
 
 All notable changes to Firefox MCP Connect (the Claude plugin and its bridge) and Claude MCP Connect (the Firefox add-on).
 
+## Plugin 1.0.7 and add-on 1.0.6 (local folders)
+
+- **New `open_local` tool** (off by default). In the add-on, the user switches on **Local folders** (toolbar popup) and lists the folders Claude may open (Options). Claude can then show a file from those folders, such as a viewer page, in a new tab.
+  - **Why it's served over http:** Firefox add-ons can't open `file://` addresses, so the bridge serves the file read-only at `http://127.0.0.1:<port>/local/<random key>/...`.
+  - **Parameters:** paths given as parameters become addresses too, so a page can load other approved files.
+- **Safety:**
+  - Only the user can approve folders: Claude can't open the add-on's pages.
+  - Serving stops within seconds of switching it off.
+  - Requests for other host names are refused, which blocks DNS rebinding.
+  - The address carries a key that changes on every start.
+  - Paths are resolved with symlinks followed and must stay inside an approved folder.
+  - There are no folder listings, and only GET/HEAD are allowed.
+- **The http(s)-only rule for `tab_open` and `navigate` is unchanged.**
+- **Tests:** the selftest now runs 70 checks, 11 of them new for local folders.
+
 ## Plugin 1.0.6 and add-on 1.0.5: October 23, 2026 (security update)
 
 Found by a penetration test run from Claude Cowork, which attacked the latest builds through the tools themselves. Update both the add-on and the plugin. Details are in [SECURITY-AUDIT.md](SECURITY-AUDIT.md), Audit 2.

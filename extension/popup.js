@@ -12,6 +12,10 @@ async function refresh() {
   $("err").textContent = !st.hasToken ? "No token set. Open Options." : (st.lastError || "");
   $("src").textContent = st.configSource && st.configSource !== "none" ? `Settings from: ${st.configSource}` : "";
 
+  const { localEnabled = false, localFolders = [] } = await browser.storage.local.get(["localEnabled", "localFolders"]);
+  $("localEnabled").checked = !!localEnabled;
+  $("localInfo").textContent = localFolders.length ? `${localFolders.length} folder${localFolders.length === 1 ? "" : "s"} approved` : "no folders yet (Options)";
+
   const { audit = [] } = await browser.storage.local.get("audit");
   const ol = $("audit");
   ol.textContent = "";
@@ -29,6 +33,10 @@ async function refresh() {
 $("enabled").addEventListener("change", async (ev) => {
   await browser.storage.local.set({ enabled: ev.target.checked });
   setTimeout(refresh, 300);
+});
+$("localEnabled").addEventListener("change", async (ev) => {
+  await browser.storage.local.set({ localEnabled: ev.target.checked });
+  setTimeout(refresh, 200);
 });
 $("copy").addEventListener("click", async () => {
   const { token = "" } = await browser.storage.local.get("token");

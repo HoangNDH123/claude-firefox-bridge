@@ -7,6 +7,9 @@
 //   connections from a Firefox add-on (Origin moz-extension://...) or another copy of this bridge are accepted.
 // - Nothing is sent anywhere except between Claude and the local add-on. The only file it writes is the connection
 //   code the user pastes into the chat (connect_firefox), saved in Claude's plugin data folder (CLAUDE_PLUGIN_DATA).
+// - Local folders (off by default): when the user turns them on in the add-on and lists folders there, the primary
+//   copy serves files from those folders, read-only, at http://127.0.0.1:<port>/local/<random key>/..., so open_local
+//   can show them in a tab. Firefox add-ons can't open file:// addresses themselves.
 "use strict";
 
 const http = require("node:http");
@@ -16,7 +19,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { EventEmitter } = require("node:events");
 
-const VERSION = "1.0.6";
+const VERSION = "1.0.7";
 const log = (...a) => process.stderr.write(`[firefox-mcp-connect] ${a.join(" ")}\n`);
 console.log = console.error; // a stray console.log must never corrupt the MCP stream on stdout
 console.info = console.error;
@@ -342,6 +345,10 @@ function scheduleRetry(ms) {
 function startServer() {
   if (server || upstream) return;
   const srv = http.createServer((req, res) => {
+    if (req.url && req.url.startsWith("/local/")) {
+      serveLocal(req, res).catch(() => { try { res.writeHead(500).end(); } catch {} });
+      return;
+    }
     res.writeHead(426, { "Content-Type": "text/plain" });
     res.end("MCP Connect bridge: WebSocket connections only.\n");
   });
@@ -481,6 +488,10 @@ function onConnection(conn, origin) {
     }
     if (role === "relay") {
       if (!msg || msg.id == null || !msg.cmd) return;
+      if (msg.cmd === "local_key") { // relays build open_local addresses with the primary's key
+        conn.send(JSON.stringify({ id: msg.id, ok: true, result: { key: LOCAL_KEY } }));
+        return;
+      }
       if (msg.cmd === "connection_status") {
         conn.send(JSON.stringify({ id: msg.id, ok: true, result: localStatus() }));
         return;
@@ -572,6 +583,117 @@ function forward(cmd, args) {
     pending.set(id, { resolve, reject, timer, via });
     via.send(JSON.stringify({ id, cmd, args }));
   });
+}
+
+// =====================================================================================
+// Local folders: read-only file serving for open_local
+// =====================================================================================
+const LOCAL_KEY = crypto.randomBytes(16).toString("hex"); // changes every time the primary starts
+const LOCAL_TYPES = {
+  ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript",
+  ".css": "text/css", ".json": "application/json", ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8",
+  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml",
+  ".wav": "audio/wav", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".opus": "audio/ogg", ".flac": "audio/flac",
+  ".mp4": "video/mp4", ".webm": "video/webm", ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".pdf": "application/pdf",
+};
+let localCache = { at: 0, cfg: null };
+
+// The add-on's current setting, read fresh (at most 3 s old) so turning it off takes effect at once.
+async function localConfig() {
+  if (Date.now() - localCache.at < 3000 && localCache.cfg) return localCache.cfg;
+  const cfg = await forward("local_config", {});
+  const folders = [];
+  for (const f of Array.isArray(cfg.folders) ? cfg.folders : []) {
+    try { folders.push(fs.realpathSync(path.resolve(String(f)))); } catch { folders.push(null); } // keep positions stable
+  }
+  localCache = { at: Date.now(), cfg: { enabled: !!cfg.enabled, folders } };
+  return localCache.cfg;
+}
+
+// Is real path p inside folder (or the folder itself)? Case-insensitive on Windows.
+function inside(folder, p) {
+  const norm = (x) => (process.platform === "win32" ? x.toLowerCase() : x);
+  const f = norm(folder.endsWith(path.sep) ? folder : folder + path.sep);
+  return norm(p + path.sep).startsWith(f);
+}
+
+async function serveLocal(req, res) {
+  const deny = (code, text) => { res.writeHead(code, { "Content-Type": "text/plain", "Cache-Control": "no-store" }); res.end(`${text}\n`); };
+  const host = String(req.headers.host || "").toLowerCase();
+  if (host !== `127.0.0.1:${PORT}` && host !== `localhost:${PORT}`) return deny(403, "Forbidden."); // blocks DNS rebinding
+  if (req.method !== "GET" && req.method !== "HEAD") return deny(405, "Read-only.");
+  const parts = req.url.split("?")[0].split("/"); // ["", "local", key, n, ...rel]
+  if (parts.length < 5 || !safeEqual(parts[2] || "", LOCAL_KEY)) return deny(404, "Not found.");
+  let cfg;
+  try { cfg = await localConfig(); } catch { return deny(503, "Firefox isn't connected."); }
+  if (!cfg.enabled) return deny(403, "Local folders are turned off in the Claude MCP Connect add-on.");
+  const folder = cfg.folders[parseInt(parts[3], 10)];
+  if (!folder || !/^\d+$/.test(parts[3])) return deny(404, "Not found.");
+  let rel;
+  try { rel = parts.slice(4).map((x) => decodeURIComponent(x)); } catch { return deny(400, "Bad address."); }
+  if (rel.some((x) => x === ".." || x.includes("\\") || x.includes("/") || x.includes("\0"))) return deny(400, "Bad address.");
+  let file;
+  try { file = fs.realpathSync(path.join(folder, ...rel)); } catch { return deny(404, "Not found."); }
+  if (!inside(folder, file)) return deny(403, "Outside the approved folder.");
+  let st;
+  try { st = fs.statSync(file); } catch { return deny(404, "Not found."); }
+  if (!st.isFile()) return deny(404, "Not found."); // no folder listings
+  const headers = {
+    "Content-Type": LOCAL_TYPES[path.extname(file).toLowerCase()] || "application/octet-stream",
+    "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Accept-Ranges": "bytes",
+  };
+  const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ""));
+  if (range && (range[1] || range[2])) { // audio and video seeking
+    let start = range[1] ? parseInt(range[1], 10) : st.size - parseInt(range[2], 10);
+    let end = range[1] && range[2] ? parseInt(range[2], 10) : st.size - 1;
+    start = Math.max(0, start); end = Math.min(st.size - 1, end);
+    if (start > end) { res.writeHead(416, { "Content-Range": `bytes */${st.size}` }); return res.end(); }
+    res.writeHead(206, { ...headers, "Content-Range": `bytes ${start}-${end}/${st.size}`, "Content-Length": end - start + 1 });
+    if (req.method === "HEAD") return res.end();
+    return fs.createReadStream(file, { start, end }).pipe(res);
+  }
+  res.writeHead(200, { ...headers, "Content-Length": st.size });
+  if (req.method === "HEAD") return res.end();
+  fs.createReadStream(file).pipe(res);
+}
+
+// The address of an approved file or folder (folders end in "/", for pages that load files relative to them).
+async function localUrl(p, cfg, key) {
+  let real;
+  try { real = fs.realpathSync(path.resolve(String(p))); } catch { throw new Error(`Not found: ${p}`); }
+  const i = cfg.folders.findIndex((f) => f && inside(f, real));
+  if (i < 0) throw new Error(`${p} isn't inside a folder the user approved in the add-on's Options (Local folders).`);
+  const rel = path.relative(cfg.folders[i], real).split(path.sep).filter(Boolean).map(encodeURIComponent).join("/");
+  const dir = fs.statSync(real).isDirectory();
+  return `http://127.0.0.1:${PORT}/local/${key}/${i}/${rel}${dir && rel ? "/" : ""}`;
+}
+
+async function openLocal(args) {
+  const cfg = await localConfig();
+  if (!cfg.enabled) {
+    throw new Error("Local folders are off. The user can turn them on in Firefox: Claude MCP Connect toolbar icon > Local folders (and list the folders in Options).");
+  }
+  if (!cfg.folders.some(Boolean)) throw new Error("No local folders are approved yet. The user lists them in the Claude MCP Connect add-on's Options.");
+  let key = LOCAL_KEY;
+  if (!server) {
+    try { key = (await forward("local_key", {})).key; } catch { throw new Error("The running bridge is older and can't serve local files. Restart the Claude app (or the bridge) to update it."); }
+  }
+  const st = fs.existsSync(String(args.path)) ? fs.statSync(String(args.path)) : null;
+  if (st && st.isDirectory()) throw new Error("path must be a file (for example a .html page), not a folder.");
+  let url = await localUrl(args.path, cfg, key);
+  const params = args.params && typeof args.params === "object" ? args.params : {};
+  const q = [];
+  for (const [name, value] of Object.entries(params)) {
+    if (!/^[A-Za-z0-9_.-]{1,40}$/.test(name)) throw new Error(`Bad parameter name: ${name}`);
+    const v = String(value);
+    // Values that are paths become addresses (they must be approved too); anything else is passed as text.
+    const isPath = /^[a-zA-Z]:[\\/]/.test(v) || v.startsWith("/") || v.startsWith("\\\\");
+    const out = isPath ? new URL(await localUrl(v, cfg, key)).pathname : v;
+    q.push(`${encodeURIComponent(name)}=${encodeURIComponent(out)}`);
+  }
+  if (q.length) url += `?${q.join("&")}`;
+  const tab = await forward("tab_open", { url });
+  return { ...tab, opened: args.path };
 }
 
 // =====================================================================================
@@ -690,6 +812,15 @@ const TOOLS = [
     description: "Set a select box (by option value or visible text), a checkbox or a radio button. Use type for text fields.",
     inputSchema: obj({ ref: { type: "string", description: "Element ref from read_page or find." }, value: { type: ["string", "boolean", "number"], description: "Option value or text for a select; true or false for a checkbox or radio." }, tabId: tabIdProp }, ["ref", "value"]),
     annotations: hints(false, true, true),
+  },
+  {
+    name: "open_local", title: "Open a local file",
+    description: "Open a file from a folder the user approved (Claude MCP Connect add-on > Options > Local folders, which must also be switched on) in a new Firefox tab, served only to this computer. For example a viewer page. 'params' adds query parameters; a value that is a file or folder path inside an approved folder becomes that item's address, so the page can load it. Refused when local folders are off or the path isn't approved.",
+    inputSchema: obj({
+      path: { type: "string", description: "Full path of the file to open, for example C:\\Users\\me\\viewer\\index.html." },
+      params: { type: "object", description: "Optional query parameters, for example {\"pack\": \"C:\\\\path\\\\to\\\\folder\", \"t\": \"1.5\"}." },
+    }, ["path"]),
+    annotations: hints(false, false, false),
   },
   {
     name: "wait", title: "Wait",
@@ -879,6 +1010,7 @@ async function callTool(name, args = {}) {
     }
     if (name === "connect_firefox") return await connectFirefox(args.code);
     if (name === "connection_status") return textResult(await connectionStatus());
+    if (name === "open_local") return textResult(await openLocal(args));
     if (name === "tab_open" || (name === "navigate" && !/^(back|forward)$/i.test(String(args.url).trim()))) {
       const url = normalizeWebUrl(args.url);
       if (!url) return errorResult(ONLY_WEB);
