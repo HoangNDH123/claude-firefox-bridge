@@ -12,7 +12,7 @@ The `firefox` tools control the user's real Firefox, with their sign-ins, cookie
 1. Call `tabs_list` to see what's open.
    - If it says **no connection code is set**, ask the user to click the Claude MCP Connect icon in Firefox's toolbar, click **Copy connection code**, and paste the code into the chat. Then call `connect_firefox` with exactly what they pasted. The code is saved, so this happens only once.
    - If it says **Firefox isn't connected**, ask the user to open Firefox and check that the Claude MCP Connect icon shows **ON**. If the icon shows **…**, the codes don't match: ask them to copy the code again and paste it, then call `connect_firefox`.
-2. Do the work in a new tab with `tab_open`, rather than taking over a tab the user is reading. Close the tabs you opened when you're done, unless the user wants to keep them.
+2. Do the work in a new tab with `tab_open`, rather than taking over a tab the user is reading. To show the user a file from their own computer (for example a viewer page), use `open_local` with the file's full path. It only works for folders the user approved in the add-on, with Local folders switched on. If it's refused, tell the user how to turn it on; never ask them to weaken it otherwise. Close the tabs you opened when you're done, unless the user wants to keep them.
 
 If the user asks which version is running, or the tools misbehave, call `connection_status` and pass on its advice. For example, it tells you when the Claude MCP Connect add-on is outdated and how the user can update it.
 

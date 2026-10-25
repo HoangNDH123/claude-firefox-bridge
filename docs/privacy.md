@@ -27,6 +27,7 @@ All of it stays on your computer:
 - **Connection code:** a random code the add-on creates so that only your Claude can connect. The add-on keeps it in Firefox's extension storage. Claude's copy is kept one of two ways. If you enter it in the plugin's settings, Claude stores it in your system's secure credential store. If you paste it into the chat, it becomes part of that conversation, and the bridge saves it in a file in Claude's plugin data folder on your computer, so you only paste it once.
 - **Settings:** the port number and the on/off switch, in Firefox's extension storage.
 - **Action log:** the add-on records the last 300 actions Claude took (time, action, page address and a short summary; for typing, only the number of characters, never the text) so you can review them in the add-on's popup. The log never leaves your computer. You can clear it by removing the add-on.
+- **Local folders (off unless you turn them on):** if you switch on Local folders in the add-on, the add-on keeps the list of folders you typed in its extension storage. While it's on, the bridge reads files from those folders and serves them only to your own computer (127.0.0.1), so Claude can open them in a tab. Nothing is uploaded anywhere.
 - **The bridge stores nothing else.** Apart from a pasted connection code, it writes no files and keeps nothing after Claude closes it.
 
 The welcome page copies the connection code to your clipboard. Clipboard history or cloud clipboard sync, if you use them, may keep a copy.

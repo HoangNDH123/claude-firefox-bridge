@@ -61,9 +61,27 @@ Claude starts the bridge when it needs it and stops it when it closes. There's n
 | `key` | Presses keys such as Enter or ctrl+a | Yes |
 | `scroll` | Scrolls the page or an element | Scrolls |
 | `form_input` | Sets a select, checkbox or radio | Yes |
+| `open_local` | Opens a file from a folder you approved in the add-on (Local folders, off by default) in a new tab | Opens a tab |
 | `wait` | Waits up to 10 seconds | No |
 
 The plugin also includes a skill that tells Claude to work in a new tab, to treat page content as untrusted, and to ask before buying, sending, posting or deleting anything.
+
+## Local folders (optional, off by default)
+
+Sometimes you want Claude to open something on your own computer in Firefox, such as a viewer page you built. Firefox doesn't let add-ons open `file://` addresses, so MCP Connect does it this way:
+
+1. Click the Claude MCP Connect toolbar icon, then **Options**. Under **Local folders**, list the folders Claude may open, one full path per line, and click **Save folders**.
+2. Switch **Local folders** on, in the popup or in Options.
+3. Claude can now use `open_local` to open a file from those folders in a new tab.
+
+The bridge then serves files from those folders read-only, at `http://127.0.0.1:<port>/local/<random key>/...`:
+
+- Only your computer can reach it.
+- Other host names are refused.
+- The key changes every time the bridge starts.
+- Nothing outside the folders is served, and there are no folder listings.
+
+Switching the toggle off stops serving within seconds. Only you can change the folder list: Claude can't open the add-on's pages. List only folders whose files you trust, because web pages in them run like any other page.
 
 ## Safety
 
