@@ -2,6 +2,11 @@
 
 All notable changes to Firefox MCP Connect (the Claude plugin and its bridge) and Claude MCP Connect (the Firefox add-on).
 
+## Plugin 1.0.10 and add-on 1.0.11 (sticky headers, batch replies)
+
+- **A click by ref gets out from under a sticky header.** When something unrelated lies on top of the ref although it is in view, the ref is moved to the middle of the view and checked again before the click. If it is still covered, the click goes to what is on top, as before, and the reply says so.
+- **Batch replies put each step on its own line.** Step results used to arrive as separate text blocks, which some apps showed run together.
+
 ## Plugin 1.0.9 and add-on 1.0.10 (filling fields faster)
 
 - **`type` can replace a field's content.** With `replace: true` the text replaces what the field holds, and an empty text clears it. No click or select-all is needed first, so a suggestion popup lying over the next field can no longer take the click meant for it.

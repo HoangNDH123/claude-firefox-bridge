@@ -41,7 +41,10 @@ const page = `<!doctype html><html><head><meta charset="utf-8"><title>Parity tes
 <div class="row"><button id="late">Load late content</button> <a id="nav" href="/page2">Go to page two</a> <button id="count">Counter</button></div>
 <div class="row"><iframe id="fr" title="Other-site frame" src="http://localhost:${PAGE_PORT}/frame" width="320" height="90"></iframe></div>
 <div style="height:1600px"></div><button id="far">Far away button</button>
+<div class="row" id="stickybox" style="height:120px;overflow:auto;border:1px solid #888;width:260px"><div style="position:sticky;top:0;height:40px;background:#ccd" title="Sticky bar">bar</div><div style="height:30px"></div><button id="understicky" style="height:20px;display:block">Sticky target</button><div style="height:400px"></div></div>
 <script>
+document.getElementById("stickybox").scrollTop = 45;
+document.getElementById("understicky").addEventListener("click", () => log("sticky-clicked"));
 const log = (s) => { document.getElementById("log").textContent += " " + s; };
 const sel = document.getElementById("sel"), dd = document.getElementById("dd");
 // Like a component-library select: the visible label lies over the input, and the list opens on mousedown on the label.
@@ -118,6 +121,10 @@ try {
   r = await call("hover", { ref: await refOf("Hover zone"), tabId });
   check("hover fires mouseover", !r.isError && /hovered/.test(await logText()), txt(r));
 
+  r = await call("click", { ref: await refOf("Sticky target"), tabId });
+  check("sticky header: a ref hidden under a sticky bar is moved clear of it and gets the click", /sticky-clicked/.test(await logText()) && !/lies on top of ref/.test(txt(r)), txt(r));
+  r = await call("batch", { actions: [{ name: "find", arguments: { query: "Sticky target", tabId } }, { name: "find", arguments: { query: "Sticky bar", tabId } }] });
+  check("batch: text results come as one block with a line per step", r.content.length === 1 && /\n\[2\/2\] find:/.test(txt(r)), JSON.stringify(r.content).slice(0, 160));
   // --- typing ---
   r = await call("type", { ref: await refOf("Pass score"), text: "8a5", tabId });
   const tree = txt(await call("read_page", { tabId }));
@@ -145,7 +152,7 @@ try {
     { name: "type", arguments: { text: "new", tabId } },
     { name: "read_page", arguments: { tabId } },
   ] });
-  check("batch: triple-click selects the field, typing replaces it, read_page shows it", !r.isError && r.content.length === 3 && /"Prefilled" \(new\)/.test(txt(r)), txt(r).slice(0, 200));
+  check("batch: triple-click selects the field, typing replaces it, read_page shows it", !r.isError && r.content.length === 1 && /"Prefilled" \(new\)/.test(txt(r)), txt(r).slice(0, 200));
   r = await call("batch", { actions: [{ name: "click", arguments: { ref: "r99999", tabId } }, { name: "wait", arguments: { seconds: 5 } }] });
   check("batch: stops at the first failing step", r.isError && /1 later step was not run/.test(txt(r)), txt(r));
   r = await call("batch", { actions: [{ name: "batch", arguments: { actions: [] } }] });

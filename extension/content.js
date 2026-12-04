@@ -327,11 +327,18 @@
     if (ref != null) {
       const el = byRef(ref);
       if (!inViewport(el)) el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-      const c = center(el);
-      const hit = deepHit(c.x, c.y);
-      const target = hit || el;
-      const related = target === el || el.contains(target) || target.contains(el);
-      return { el: target, x: c.x, y: c.y, under: related ? null : el };
+      const aim = () => {
+        const c = center(el);
+        const target = deepHit(c.x, c.y) || el;
+        return { el: target, x: c.x, y: c.y, under: target === el || el.contains(target) || target.contains(el) ? null : el };
+      };
+      let t = aim();
+      if (t.under) {
+        // covered while "in view": usually a sticky header or footer, so move the ref to the middle and look again
+        el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+        t = aim();
+      }
+      return t;
     }
     if (x == null || y == null) throw new Error("Pass a ref or x,y.");
     const el = deepHit(x, y);

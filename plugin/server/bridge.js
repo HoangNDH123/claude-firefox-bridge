@@ -19,7 +19,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { EventEmitter } = require("node:events");
 
-const VERSION = "1.0.9";
+const VERSION = "1.0.10";
 const log = (...a) => process.stderr.write(`[firefox-mcp-connect] ${a.join(" ")}\n`);
 console.log = console.error; // a stray console.log must never corrupt the MCP stream on stdout
 console.info = console.error;
@@ -932,7 +932,7 @@ function checkArgs(tool, args) {
   return "";
 }
 
-const LATEST_ADDON = "1.0.10";
+const LATEST_ADDON = "1.0.11";
 
 function newerThan(a, b) {
   const pa = String(a).split(".").map((n) => parseInt(n, 10) || 0);
@@ -1084,16 +1084,22 @@ function screenshotNote(r) {
 // Steps run one after another through callTool, so each is checked exactly as if it had been called on its own.
 async function runBatch(actions) {
   const content = [];
+  // text goes into one block, one step per line; images stay separate blocks
+  const addText = (t) => {
+    const last = content[content.length - 1];
+    if (last && last.type === "text") last.text += `\n${t}`;
+    else content.push({ type: "text", text: t });
+  };
   for (let i = 0; i < actions.length; i++) {
     const step = actions[i];
     const label = `[${i + 1}/${actions.length}] ${String(step.name).slice(0, 64)}`;
     const r = step.name === "batch" || step.name === "connect_firefox"
       ? errorResult(`${step.name} can't run inside a batch.`)
       : await callTool(step.name, step.arguments === undefined ? {} : step.arguments);
-    for (const c of r.content) content.push(c.type === "text" ? { type: "text", text: `${label}: ${c.text}` } : c);
+    for (const c of r.content) { if (c.type === "text") addText(`${label}: ${c.text}`); else content.push(c); }
     if (r.isError) {
       const left = actions.length - i - 1;
-      if (left) content.push({ type: "text", text: `Stopped: ${left} later step${left === 1 ? " was" : "s were"} not run.` });
+      if (left) addText(`Stopped: ${left} later step${left === 1 ? " was" : "s were"} not run.`);
       return { content, isError: true };
     }
   }
