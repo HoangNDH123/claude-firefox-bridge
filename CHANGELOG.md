@@ -2,6 +2,34 @@
 
 All notable changes to Firefox MCP Connect (the Claude plugin and its bridge) and Claude MCP Connect (the Firefox add-on).
 
+## Plugin 1.0.8 and add-on 1.0.7 (acts more like a real browser)
+
+Update both the add-on and the plugin: the new tools need add-on 1.0.7.
+
+### Behaviour
+- **Clicks go to what is on top.** A click by ref used to send its events to that element even when another one covered it. Now it goes to the element a real mouse would hit at that point. Dropdowns from component libraries such as Ant Design, where a label lies over the real input, open as they do for a person. When the element on top isn't the ref itself, the reply says so.
+- **Full pointer sequence.** A click now moves the pointer first, focuses what was clicked (or removes focus, when the click lands on nothing focusable), and no longer fires a second click as a fallback.
+- **Typing uses the browser's editor.** Text is inserted with the editing command first, so pages get `beforeinput` and `input` events, undo works, and a page's own input filter is respected. The old way of setting the value is the fallback.
+- **Actions wait for the page.** `click`, `type`, `key`, `drag` and `form_input` return once the page has loaded or stopped changing (at most about 1.5 s when nothing loads). A click that loads a page reports the new address.
+- **Fewer fields are refused as sensitive.** The words `pass`, `exp` and `pin` inside longer names (`passScore`, `expiryDate`) no longer block a field. Password, card, security-code and one-time-code fields are refused as before, and Vietnamese password labels (`mật khẩu`) are now recognized.
+- **Embedded frames are reachable**, including frames from other sites. `read_page`, `find` and `get_page_text` include them, refs inside a frame look like `f7r3`, and clicks by coordinates land inside the frame under the pointer. The sensitive-field check applies inside frames too.
+
+### New tools and options
+- `hover`, `drag` (mouse drags and HTML drag and drop) and `scroll_to`.
+- `batch` runs several tools in one call and stops at the first error.
+- `click`: `clicks` (1 to 3; a triple click selects the field's text) and `modifiers` (`ctrl`, `shift`, `alt`, `meta`).
+- `screenshot`: `region` captures part of the viewport enlarged, and `scale` returns a smaller image.
+- `read_page`: `ref` reads one part of the page, `depth` limits nesting, and `max_chars` replaces the 1500-line cap.
+- `key`: `repeat`.
+
+### Speed
+- The page script is injected only when a page doesn't answer, instead of being checked before every command. That removes one or two round trips per call.
+- `screenshot` lets Firefox render the wanted size directly instead of decoding and re-encoding the image, and no longer brings a background tab to the front.
+
+### Tests
+- New `test/parity-e2e.mjs`: 29 live checks against the real add-on in a throwaway Firefox profile, on a local test page.
+- The selftest expects 22 tools.
+
 ## Plugin 1.0.7 and add-on 1.0.6 (local folders)
 
 - **New `open_local` tool** (off by default). In the add-on, the user switches on **Local folders** (toolbar popup) and lists the folders Claude may open (Options). Claude can then show a file from those folders, such as a viewer page, in a new tab.

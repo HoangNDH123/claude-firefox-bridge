@@ -82,7 +82,7 @@ squat.on("connection", (sock) => {
 });
 const client = new Client({ name: "sec", version: "1" });
 const call = async (name, args = {}) => client.callTool({ name, arguments: args }, undefined, { timeout: 25000 });
-const webExt = path.join(process.env.APPDATA, "npm", "node_modules", "web-ext", "bin", "web-ext.js");
+const webExt = process.env.WEB_EXT || path.join(process.env.APPDATA, "npm", "node_modules", "web-ext", "bin", "web-ext.js");
 const wx = spawn(process.execPath, [webExt, "run", "--source-dir", extDir, "--firefox-profile", profDir, "--no-reload",
   "--firefox", "C:/Program Files/Mozilla Firefox/firefox.exe", "--start-url", fileUrl], { stdio: ["ignore", "pipe", "pipe"] });
 wx.stdout.resume(); wx.stderr.resume();

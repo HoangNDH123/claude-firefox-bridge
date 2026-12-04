@@ -259,31 +259,99 @@ async function pageTab(tabId) {
   return tab;
 }
 
-async function ensureContent(tab) {
-  const [loaded] = await browser.tabs.executeScript(tab.id, { code: "!!window.__claudeBridgeLoaded", runAt: "document_start" })
-    .catch((e) => { throw new Error(`Cannot access this page (${tab.url}): ${e.message}`); });
-  if (!loaded) await browser.tabs.executeScript(tab.id, { file: "content.js", runAt: "document_idle" });
+// content.js is injected the first time a page (or one of its frames) doesn't answer, not before every command.
+async function inject(tab, frameId) {
+  const opts = { file: "content.js", matchAboutBlank: true, runAt: "document_idle" };
+  try {
+    await browser.tabs.executeScript(tab.id, { ...opts, allFrames: true });
+  } catch (e) {
+    // one frame the add-on may not enter must not block the frame we need
+    await browser.tabs.executeScript(tab.id, { ...opts, frameId })
+      .catch((e2) => { throw new Error(`Cannot access this page (${tab.url}): ${e2.message}`); });
+  }
 }
 
-async function content(tabId, cmd, args) {
-  const tab = await pageTab(tabId);
-  await ensureContent(tab);
-  const res = await browser.tabs.sendMessage(tab.id, { __claude: true, cmd, args }, { frameId: 0 });
+async function frameCall(tab, frameId, cmd, args) {
+  const msg = { __claude: true, cmd, args };
+  let res;
+  try {
+    res = await browser.tabs.sendMessage(tab.id, msg, { frameId });
+  } catch (e) {
+    if (!/Receiving end does not exist|Could not establish connection/i.test(String(e && e.message))) throw e;
+    await inject(tab, frameId);
+    res = await browser.tabs.sendMessage(tab.id, msg, { frameId });
+  }
   if (!res) throw new Error("No response from page.");
   if (!res.ok) throw new Error(res.error);
-  return { tab, result: res.result };
+  return res.result;
 }
 
-function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result).split(",")[1]);
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(blob);
-  });
+// A ref names its frame: r12 is in the top page, f7r3 in frame 7.
+function frameOfRef(ref) {
+  const m = /^\[?f(\d+)r\d+\]?$/.exec(String(ref == null ? "" : ref));
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+// Run a page command in the right frame. When the pointer or the focus is on a frame element, that frame's own
+// content script takes the command over (the page answers with __delegate).
+async function pageCmd(tab, cmd, args) {
+  let frameId = frameOfRef(args.ref != null ? args.ref : args.from_ref);
+  for (let hop = 0; hop < 6; hop++) {
+    const r = await frameCall(tab, frameId, cmd, args);
+    if (!r || !r.__delegate) return { result: r, frameId };
+    frameId = r.__delegate.frameId;
+    args = r.__delegate.args;
+  }
+  throw new Error("Frames are nested too deeply.");
+}
+
+const indent = (text, depth) => text.split("\n").filter(Boolean).map((l) => "  ".repeat(depth) + l).join("\n");
+
+// read_page, find and get_page_text: ask the frame, then each visible frame inside it, and join the answers.
+async function collect(tab, cmd, args) {
+  const max = args.max_chars || (cmd === "get_page_text" ? 20000 : 50000);
+  const walk = async (frameId, a, level) => {
+    const r = await frameCall(tab, frameId, cmd, a);
+    let text = r.text;
+    for (const f of r.frames) {
+      let sub = "";
+      if (level < 5) {
+        try { sub = await walk(f.frameId, { ...a, ref: undefined, origin: { x: f.x, y: f.y } }, level + 1); }
+        catch (e) { sub = cmd === "read_page" ? "(this frame's content can't be read)" : ""; }
+      }
+      if (cmd === "read_page") text = text.replace(f.marker, () => indent(sub, f.depth));
+      else if (sub) text += cmd === "find" ? `\n${sub}` : `\n\n[frame]\n${sub}`;
+    }
+    return text;
+  };
+  let text = await walk(frameOfRef(args.ref), args, 0);
+  if (cmd !== "get_page_text") text = text.split("\n").filter((l) => l.trim()).join("\n");
+  if (cmd === "find" && !text) return `No visible elements match "${String(args.query).slice(0, 100)}".`;
+  return text.length > max ? `${text.slice(0, max)}\n… [truncated at ${max} characters]` : text;
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Actions: run the command, then wait for what it set off, so the next read sees the result. If the page started
+// loading, wait for the load; otherwise wait until the page has stopped changing (at most about 1.5 s).
+async function act(tab, cmd, args) {
+  let loading = false;
+  const onUpd = (id, info) => { if (id === tab.id && info.status === "loading") loading = true; };
+  browser.tabs.onUpdated.addListener(onUpd);
+  try {
+    const { result, frameId } = await pageCmd(tab, cmd, args);
+    if (!loading) {
+      // a frame that navigates away never answers, so don't wait on it for long
+      await Promise.race([frameCall(tab, frameId, "settle", {}), sleep(2500)]).catch(() => { loading = true; });
+    }
+    if (!loading) return result;
+    const timedOut = await waitForComplete(tab.id, 10000, true);
+    const now = await browser.tabs.get(tab.id);
+    return `${result}\npage ${timedOut ? "still loading" : "loaded"}: ${now.url}`;
+  } finally {
+    browser.tabs.onUpdated.removeListener(onUpd);
+  }
+}
 
 // ---------------- commands ----------------
 const commands = {
@@ -324,24 +392,26 @@ const commands = {
     return { tabId: now.id, url: now.url, title: now.title, ...(timedOut ? { note: "load not complete after 15 s" } : {}) };
   },
 
-  async screenshot({ tabId }) {
-    let tab = await pageTab(tabId);
-    if (!tab.active) {
-      tab = await browser.tabs.update(tab.id, { active: true });
-      await sleep(350);
+  // Firefox renders the requested rectangle at the requested scale itself (scale 1 = one image pixel per CSS pixel),
+  // also for a tab in the background, so the tab isn't brought to the front and nothing is re-encoded here.
+  async screenshot({ tabId, scale, region }) {
+    const tab = await pageTab(tabId);
+    const vp = await frameCall(tab, 0, "viewport", {});
+    let rect = { x: vp.scrollX, y: vp.scrollY, width: vp.width, height: vp.height };
+    let s = scale || 1;
+    if (region) {
+      const x0 = Math.max(0, region[0]), y0 = Math.max(0, region[1]);
+      const x1 = Math.min(vp.width, region[2]), y1 = Math.min(vp.height, region[3]);
+      if (!(x1 > x0 && y1 > y0)) throw new Error("region must be [x0, y0, x1, y1] inside the viewport, with x1 > x0 and y1 > y0.");
+      region = [x0, y0, x1, y1];
+      rect = { x: vp.scrollX + x0, y: vp.scrollY + y0, width: x1 - x0, height: y1 - y0 };
+      if (!scale) s = Math.min(4, Math.max(1, vp.width / rect.width)); // enlarge a small region so it's readable
     }
-    await ensureContent(tab);
-    const vp = await browser.tabs.sendMessage(tab.id, { __claude: true, cmd: "viewport", args: {} }, { frameId: 0 });
-    if (!vp || !vp.ok) throw new Error((vp && vp.error) || "Could not read viewport size.");
-    const { width, height } = vp.result;
-    const dataUrl = await browser.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-    const bmp = await createImageBitmap(await (await fetch(dataUrl)).blob());
-    const canvas = new OffscreenCanvas(width, height);
-    const ctx = canvas.getContext("2d");
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(bmp, 0, 0, width, height);
-    const data = await blobToBase64(await canvas.convertToBlob({ type: "image/png" }));
-    return { data, width, height, tabId: tab.id, url: tab.url };
+    const dataUrl = await browser.tabs.captureTab(tab.id, { format: "png", rect, scale: s });
+    return {
+      data: dataUrl.split(",")[1], width: Math.round(rect.width * s), height: Math.round(rect.height * s),
+      scale: s, region: region || null, viewport: { width: vp.width, height: vp.height }, tabId: tab.id, url: tab.url,
+    };
   },
 };
 
@@ -352,9 +422,9 @@ commands.local_config = async () => {
 };
 
 // Page-level commands handled by content.js
-for (const c of ["read_page", "get_page_text", "find", "click", "type", "key", "scroll", "form_input"]) {
-  commands[c] = async (args) => (await content(args.tabId, c, args)).result;
-}
+for (const c of ["read_page", "get_page_text", "find"]) commands[c] = async (args) => collect(await pageTab(args.tabId), c, args);
+for (const c of ["click", "type", "key", "form_input", "drag"]) commands[c] = async (args) => act(await pageTab(args.tabId), c, args);
+for (const c of ["scroll", "hover", "scroll_to"]) commands[c] = async (args) => (await pageCmd(await pageTab(args.tabId), c, args)).result;
 
 function summarize(cmd, args, result) {
   const a = { ...args };
@@ -367,20 +437,17 @@ function summarize(cmd, args, result) {
 
 async function handleRequest(sock, msg) {
   const { id, cmd, args = {} } = msg;
-  let url = "";
-  try {
-    const t = await resolveTab(args.tabId).catch(() => null);
-    url = t ? t.url : "";
-  } catch (e) { /* ignore */ }
+  // For the action log only, so it runs alongside the command instead of delaying it.
+  const urlP = resolveTab(args.tabId).then((t) => t.url, () => "");
   try {
     const fn = Object.hasOwn(commands, cmd) ? commands[cmd] : null;
     if (!fn) throw new Error(`Unknown command: ${cmd}`);
     const result = await fn(args);
-    if (cmd !== "local_config") audit({ time: new Date().toISOString(), cmd, url, summary: summarize(cmd, args, result) });
+    if (cmd !== "local_config") audit({ time: new Date().toISOString(), cmd, url: await urlP, summary: summarize(cmd, args, result) });
     if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ id, ok: true, result }));
   } catch (e) {
     const error = (e && e.message) || String(e);
-    audit({ time: new Date().toISOString(), cmd, url, summary: `ERROR: ${error}`.slice(0, 200) });
+    audit({ time: new Date().toISOString(), cmd, url: await urlP, summary: `ERROR: ${error}`.slice(0, 200) });
     if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ id, ok: false, error }));
   }
 }

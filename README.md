@@ -52,16 +52,20 @@ Claude starts the bridge when it needs it and stops it when it closes. There's n
 | `tab_select` | Switches to a tab | Switches tabs |
 | `tab_close` | Closes a tab | Yes |
 | `navigate` | Loads a web address (http or https only), or goes back or forward | Yes |
-| `screenshot` | Captures the visible page; pixels equal CSS pixels | No |
-| `read_page` | Lists the page's visible elements with refs | No |
+| `screenshot` | Captures the visible page without bringing the tab to the front; pixels equal CSS pixels. Can capture one region enlarged, or a smaller image | No |
+| `read_page` | Lists the page's visible elements with refs, including those inside embedded frames. Can list one part of a large page | No |
 | `get_page_text` | Returns the page's visible text | No |
 | `find` | Finds elements by text or label | No |
-| `click` | Clicks an element or a point. Links to apps, mail or files are refused | Yes |
-| `type` | Types into a field | Yes |
+| `click` | Clicks an element or a point (right, double or triple click, with modifier keys), then waits for the page to settle. Links to apps, mail or files are refused | Yes |
+| `hover` | Moves the pointer over an element or a point | Triggers hover menus |
+| `drag` | Drags from one element or point to another | Yes |
+| `type` | Types into a field, then waits for the page to settle | Yes |
 | `key` | Presses keys such as Enter or ctrl+a | Yes |
 | `scroll` | Scrolls the page or an element | Scrolls |
+| `scroll_to` | Scrolls an element into view | Scrolls |
 | `form_input` | Sets a select, checkbox or radio | Yes |
 | `open_local` | Opens a file from a folder you approved in the add-on (Local folders, off by default) in a new tab | Opens a tab |
+| `batch` | Runs several of these tools in order in one call, stopping at the first error | Whatever its steps change |
 | `wait` | Waits up to 10 seconds | No |
 
 The plugin also includes a skill that tells Claude to work in a new tab, to treat page content as untrusted, and to ask before buying, sending, posting or deleting anything.
@@ -114,10 +118,11 @@ Neither part collects anything or sends anything to its authors or any third par
 
 ## Known limits
 
-- Clicks and keys are synthetic events. Sites that check for real input, and some editors, games and canvas apps, may ignore them.
-- Content inside embedded frames from other sites, such as some logins, captchas and payment widgets, can't be reached.
+- Clicks and keys are simulated events. A click goes to whatever is on top at that point, as a real mouse click would, so component-library dropdowns and overlays behave normally. Sites that check for real input, and some editors, games and canvas apps, may still ignore them. Firefox doesn't let add-ons send real input.
+- Styles that rely only on CSS `:hover` don't react to `hover`. Menus opened by page scripts do.
+- Embedded frames are reached one inside another up to five levels deep. A frame Firefox doesn't let add-ons enter is listed as unreadable.
 - `key` imitates default browser behavior only for Enter, Tab, ctrl+a, Backspace and the page-scrolling keys.
-- Native select dropdowns and file pickers can't be opened. Use `form_input` for selects.
+- Native select dropdowns and file pickers can't be opened. Use `form_input` for native selects, and `click` for dropdowns built from other elements.
 
 ## For developers
 
@@ -131,7 +136,7 @@ Neither part collects anything or sends anything to its authors or any third par
 | `build-mcpb.ps1`, `sign.ps1`, `fetch-signed.ps1` | Build the `.mcpb`; sign and download the add-on through Mozilla's API |
 | `amo/` | Notes for Mozilla's add-on reviewers |
 
-`test/e2e.mjs` runs a live check in a throwaway Firefox profile with `web-ext run`. `test/security-e2e.mjs` attacks the real add-on there with a malicious page and a program squatting on the port. `test/ffcall.mjs` makes one tool call through a running bridge from a terminal.
+`test/e2e.mjs` runs a live check in a throwaway Firefox profile with `web-ext run`. `test/parity-e2e.mjs <empty folder>` does the same against a local test page, and checks pointer targeting, typing, frames, drag, screenshots, waiting and `batch`. `test/security-e2e.mjs` attacks the real add-on there with a malicious page and a program squatting on the port. `test/ffcall.mjs` makes one tool call through a running bridge from a terminal.
 
 ## How this was built
 
