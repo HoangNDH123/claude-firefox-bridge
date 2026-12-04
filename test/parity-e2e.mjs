@@ -33,6 +33,7 @@ const page = `<!doctype html><html><head><meta charset="utf-8"><title>Parity tes
   <div id="dd" hidden><div role="option" class="opt">Floor A</div><div role="option" class="opt">Floor B</div></div></div>
 <div class="row"><input id="passScore" name="passScore" aria-label="Pass score"> <input name="expiryDate" aria-label="Expiry date">
   <input name="cardnumber" aria-label="Card number"> <input type="password" aria-label="Secret"></div>
+<div class="row"><input id="_r_1c_" type="search" autocomplete="new-password" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" readonly title="Lib search"> <input type="search" autocomplete="off" role="combobox" title="Plain search"> <input type="text" autocomplete="new-password" title="Shown secret"></div>
 <div class="row"><input id="full" aria-label="Prefilled" value="old text here"> <button id="mod">Modifier button</button> <span id="hov">Hover zone</span></div>
 <div class="row" id="coverbox"><button id="under">Covered button</button><div id="cover" title="Overlay layer"></div></div>
 <div class="row"><div id="track"><div id="knob" title="Knob"></div></div></div>
@@ -122,6 +123,16 @@ try {
   const tree = txt(await call("read_page", { tabId }));
   check("type: a field named passScore isn't treated as a password field", !r.isError, txt(r));
   check("type: the page's own input filter is respected (beforeinput cancelled for 'a')", /"Pass score" \(85\)/.test(tree), tree.split("\n").find((l) => /Pass score/.test(l)));
+  r = await call("type", { ref: await refOf("Pass score"), text: "7", replace: true, tabId });
+  check("type: replace swaps the field's content", !r.isError && /"Pass score" \(7\)/.test(txt(await call("read_page", { tabId }))), txt(r));
+  r = await call("type", { ref: await refOf("Pass score"), text: "", replace: true, tabId });
+  check("type: replace with empty text clears the field", !r.isError && !/"Pass score" \(/.test(txt(await call("read_page", { tabId }))), txt(r));
+  r = await call("type", { ref: await refOf("Lib search"), text: "", tabId });
+  check("type: a component-library select input (type=search, readonly, combobox) isn't treated as sensitive", !r.isError, txt(r));
+  r = await call("type", { ref: await refOf("Shown secret"), text: "x", tabId });
+  check("type: a text field with autocomplete=new-password (a revealed password) is still refused", r.isError && /new-password/.test(txt(r)), txt(r));
+  r = await call("type", { ref: await refOf("Plain search"), text: "q", tabId });
+  check("type: a plain search box isn't treated as sensitive", !r.isError, txt(r));
   r = await call("type", { ref: await refOf("Expiry date"), text: "2027", tabId });
   check("type: expiryDate field allowed", !r.isError, txt(r));
   r = await call("type", { ref: await refOf("Card number"), text: "4111", tabId });

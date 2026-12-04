@@ -480,7 +480,7 @@
   ].join("|"), "i");
 
   function hintText(el) {
-    const parts = ["name", "id", "autocomplete", "aria-label", "placeholder", "title"].map((a) => el.getAttribute(a) || "");
+    const parts = ["name", "id", "aria-label", "placeholder", "title"].map((a) => el.getAttribute(a) || "");
     try { if (el.labels) for (const l of el.labels) parts.push(l.textContent || ""); } catch (e) { /* not labelable */ }
     const lb = el.getAttribute("aria-labelledby");
     if (lb) for (const id of lb.split(/\s+/)) parts.push((el.getRootNode().getElementById?.(id) || document.getElementById(id))?.textContent || "");
@@ -488,20 +488,28 @@
     return parts.join(" ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-.[\]]+/g, " ").slice(0, 2000);
   }
 
-  function isSensitive(el) {
-    if (!el || !el.getAttribute) return false;
+  // Why a field is off limits, or "" when it isn't. The reason goes into the refusal, so a wrong match can be
+  // seen and reported instead of guessed at.
+  function sensitiveReason(el) {
+    if (!el || !el.getAttribute) return "";
     const type = (el.getAttribute("type") || "").toLowerCase();
     const ac = (el.getAttribute("autocomplete") || "").toLowerCase();
-    if (el.tagName === "INPUT" && type === "password") return true;
-    if (/\bcc-|one-time-code|current-password|new-password/.test(ac)) return true;
+    if (el.tagName === "INPUT" && type === "password") return "it is a password field";
+    // Sites put autocomplete="new-password" on dropdown search inputs to stop browser autofill; those hold no secret.
+    const picker = el.getAttribute("role") === "combobox" || type === "search";
+    const acHit = /\bcc-[a-z-]*|one-time-code/.exec(ac) || (!picker && /[a-z-]*password/.exec(ac));
+    if (acHit) return `its autocomplete is "${acHit[0]}"`;
     try {
       const masking = getComputedStyle(el).getPropertyValue("-webkit-text-security");
-      if (masking && masking !== "none") return true; // a text field drawn as dots, like a password
+      if (masking && masking !== "none") return "its text is masked like a password"; // a text field drawn as dots
     } catch (e) { /* ignore */ }
     const editable = el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable ||
       (el.tagName === "INPUT" && !["checkbox", "radio", "button", "submit", "reset", "file", "image", "range", "color", "hidden"].includes(type));
-    return editable && SENSITIVE_HINT.test(hintText(el));
+    const hit = editable && SENSITIVE_HINT.exec(hintText(el));
+    return hit ? `its name or label contains "${hit[0].trim().slice(0, 30)}"` : "";
   }
+  const isSensitive = (el) => !!sensitiveReason(el);
+  const refused = (el) => `Typing into password/payment fields is disabled: this field is refused because ${sensitiveReason(el)}. Ask the user to fill it in.`;
 
   function deepActive() {
     let a = document.activeElement;
@@ -549,17 +557,22 @@
     return a && FRAME_TAGS.test(a.tagName) ? delegate(a, args) : null;
   }
 
-  function type({ text, ref }) {
-    if (ref == null) { const d = focusedFrame({ text }); if (d) return d; }
+  function type({ text, ref, replace }) {
+    if (ref == null) { const d = focusedFrame({ text, replace }); if (d) return d; }
     const el = ref != null ? byRef(ref) : deepActive();
     if (ref != null) {
       if (!inViewport(el)) el.scrollIntoView({ block: "center", behavior: "instant" });
       el.focus();
     }
-    if (isSensitive(el)) throw new Error("Typing into password/payment fields is disabled.");
+    if (isSensitive(el)) throw new Error(refused(el));
     const isField = el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !["checkbox", "radio", "button", "submit", "reset", "file", "image"].includes(el.type)));
     const editable = el && el.isContentEditable;
     if (!isField && !editable) throw new Error(`Focused element is not editable (${el ? roleOf(el) : "none"}). Click a field first or pass a ref.`);
+    if (replace) {
+      // select what is there, so the first inserted character replaces it; with no text, delete it
+      if (isField) el.select(); else document.execCommand("selectAll");
+      if (!String(text).length) { try { document.execCommand("delete"); } catch (e) { /* ignore */ } }
+    }
     for (const ch of String(text)) {
       const init = ch === "\n" ? { key: "Enter", code: "Enter", bubbles: true, cancelable: true, composed: true } : keyInit(ch);
       const ok = el.dispatchEvent(new KeyboardEvent("keydown", init)) && el.dispatchEvent(new KeyboardEvent("keypress", init));
@@ -567,7 +580,7 @@
       el.dispatchEvent(new KeyboardEvent("keyup", init));
     }
     if (isField) el.dispatchEvent(new Event("change", { bubbles: true }));
-    return `typed ${String(text).length} chars into ${roleOf(el)} "${nameOf(el)}"`;
+    return `${replace ? "replaced the content with" : "typed"} ${String(text).length} chars ${replace ? "in" : "into"} ${roleOf(el)} "${nameOf(el)}"`;
   }
 
   const KEY_ALIASES = {
@@ -593,7 +606,7 @@
     const key = KEY_ALIASES[keyName.toLowerCase()] || (keyName.length === 1 ? keyName : keyName[0].toUpperCase() + keyName.slice(1));
     const el = deepActive() || document.body;
     // No key at all (not even shortcuts like ctrl+v) reaches a password, payment or one-time-code field.
-    if (isSensitive(el)) throw new Error("Keys can't be sent while a password, payment or one-time-code field is focused. Ask the user to fill it in.");
+    if (isSensitive(el)) throw new Error(`Keys can't be sent while a password, payment or one-time-code field is focused (${sensitiveReason(el)}). Ask the user to fill it in.`);
     const code = key === " " ? "Space" : key.length === 1 ? (/[a-z]/i.test(key) ? `Key${key.toUpperCase()}` : /[0-9]/.test(key) ? `Digit${key}` : "") : key;
     const init = { key, code, ctrlKey, shiftKey, altKey, metaKey, bubbles: true, cancelable: true, composed: true };
     if (key === "Enter") Object.assign(init, { keyCode: 13, which: 13 });
@@ -685,7 +698,7 @@
 
   function form_input({ ref, value }) {
     const el = byRef(ref);
-    if (isSensitive(el)) throw new Error("Typing into password/payment fields is disabled.");
+    if (isSensitive(el)) throw new Error(refused(el));
     if (el.tagName === "SELECT") {
       const v = String(value);
       const opt = [...el.options].find((o) => o.value === v) || [...el.options].find((o) => o.text.trim().toLowerCase() === v.toLowerCase());

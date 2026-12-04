@@ -342,7 +342,9 @@ async function act(tab, cmd, args) {
     const { result, frameId } = await pageCmd(tab, cmd, args);
     if (!loading) {
       // a frame that navigates away never answers, so don't wait on it for long
-      await Promise.race([frameCall(tab, frameId, "settle", {}), sleep(2500)]).catch(() => { loading = true; });
+      // typing and key presses rarely set off more than a re-render, so they get a shorter quiet period than clicks
+      const quiet = cmd === "type" || cmd === "key" ? 80 : 250;
+      await Promise.race([frameCall(tab, frameId, "settle", { quiet }), sleep(2500)]).catch(() => { loading = true; });
     }
     if (!loading) return result;
     const timedOut = await waitForComplete(tab.id, 10000, true);

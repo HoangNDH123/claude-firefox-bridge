@@ -19,7 +19,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { EventEmitter } = require("node:events");
 
-const VERSION = "1.0.8";
+const VERSION = "1.0.9";
 const log = (...a) => process.stderr.write(`[firefox-mcp-connect] ${a.join(" ")}\n`);
 console.log = console.error; // a stray console.log must never corrupt the MCP stream on stdout
 console.info = console.error;
@@ -822,8 +822,8 @@ const TOOLS = [
   },
   {
     name: "type", title: "Type text",
-    description: "Type text into the element with ref, or into the focused element, the way the browser's own editor inserts it, then wait for the page to stop changing. Refuses password, credit-card and one-time-code fields.",
-    inputSchema: obj({ text: { type: "string", description: "Text to type." }, ref: { type: "string", description: "Element ref. Defaults to the focused element." }, tabId: tabIdProp }, ["text"]),
+    description: "Type text into the element with ref, or into the focused element, the way the browser's own editor inserts it, then wait for the page to stop changing. The text is added at the cursor; pass replace: true to replace what the field holds (with an empty text, that clears it), which needs no click or select-all first. Refuses password, credit-card and one-time-code fields.",
+    inputSchema: obj({ text: { type: "string", description: "Text to type." }, ref: { type: "string", description: "Element ref. Defaults to the focused element." }, replace: { type: "boolean", description: "Replace the field's content instead of adding to it. Defaults to false." }, tabId: tabIdProp }, ["text"]),
     annotations: hints(false, true, true),
   },
   {
@@ -932,7 +932,7 @@ function checkArgs(tool, args) {
   return "";
 }
 
-const LATEST_ADDON = "1.0.7";
+const LATEST_ADDON = "1.0.10";
 
 function newerThan(a, b) {
   const pa = String(a).split(".").map((n) => parseInt(n, 10) || 0);

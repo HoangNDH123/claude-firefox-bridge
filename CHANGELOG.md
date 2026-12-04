@@ -2,6 +2,17 @@
 
 All notable changes to Firefox MCP Connect (the Claude plugin and its bridge) and Claude MCP Connect (the Firefox add-on).
 
+## Plugin 1.0.9 and add-on 1.0.10 (filling fields faster)
+
+- **`type` can replace a field's content.** With `replace: true` the text replaces what the field holds, and an empty text clears it. No click or select-all is needed first, so a suggestion popup lying over the next field can no longer take the click meant for it.
+- **Shorter wait after typing and key presses.** They wait for 80 ms without page changes instead of 250 ms. Clicks keep the longer wait.
+
+## Add-on 1.0.9 (dropdowns that carry a password autofill hint)
+
+- **Dropdown search inputs are no longer refused.** Some sites set `autocomplete="new-password"` on a select's search input to stop browser autofill. The add-on treated that as a password field. An input with `role="combobox"` or `type="search"` is now exempt from that one hint; card and one-time-code hints still apply to it, and a plain text field with a password hint is still refused.
+- **A refusal says why.** The message for a refused field names the rule that matched.
+- The add-on ID changed for this fork, so it installs beside the original rather than over it.
+
 ## Plugin 1.0.8 and add-on 1.0.7 (acts more like a real browser)
 
 Update both the add-on and the plugin: the new tools need add-on 1.0.7.
