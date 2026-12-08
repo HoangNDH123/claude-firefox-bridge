@@ -1,17 +1,20 @@
 {
   "manifest_version": 2,
   "name": "Claude MCP Connect",
-  "version": "1.0.11",
+  "version": "1.0.13",
   "description": "Lets Claude (Claude Code, Cowork and the Claude desktop app) control this browser through a local, code-protected connection. Unofficial; not affiliated with Anthropic or Mozilla.",
   "browser_specific_settings": {
     "gecko": {
       "id": "{50ea0bcc-0515-48e8-b9be-42585699e926}",
-      "strict_min_version": "115.0",
+      "strict_min_version": "140.0",
       "data_collection_permissions": {
         "required": [
           "none"
         ]
       }
+    },
+    "gecko_android": {
+      "strict_min_version": "142.0"
     }
   },
   "permissions": [

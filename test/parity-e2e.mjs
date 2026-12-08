@@ -73,7 +73,18 @@ const frame = `<!doctype html><html><body style="margin:4px;font:14px sans-serif
 <input id="fi" aria-label="Frame field"><div id="fo">frame idle</div>
 <script>document.getElementById("fb").addEventListener("click", () => { document.getElementById("fo").textContent = "frame clicked " + document.getElementById("fi").value; });</script></body></html>`;
 const srv = http.createServer((q, s) => {
-  s.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+  if (q.url.startsWith("/api/")) {
+    // echoes what arrived, so the request tool's checks can see it
+    let b = "";
+    q.on("data", (c) => { b += c; });
+    q.on("end", () => {
+      if (q.url.startsWith("/api/away")) { s.writeHead(302, { Location: `http://localhost:${PAGE_PORT}/api/echo`, "Access-Control-Allow-Origin": "*" }); s.end(); return; }
+      s.writeHead(q.url.startsWith("/api/missing") ? 404 : 200, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" });
+      s.end(JSON.stringify({ method: q.method, url: q.url, body: b, type: q.headers["content-type"] || "", custom: q.headers["x-test"] || "", cookie: q.headers.cookie || "" }));
+    });
+    return;
+  }
+  s.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Set-Cookie": "sid=parity; HttpOnly" });
   s.end(q.url.startsWith("/frame") ? frame : q.url.startsWith("/page2") ? "<title>Page two</title><h1>PAGE TWO ARRIVED</h1>" : page);
 });
 await new Promise((r) => srv.listen(PAGE_PORT, "127.0.0.1", r));
@@ -215,6 +226,19 @@ try {
   r = await call("scroll_to", { ref: await refOf("Far away button"), tabId });
   const scrolled = /scrollY [1-9]\d{2,}/.test(txt(await call("read_page", { tabId })));
   check("scroll_to brings a far element into view", !r.isError && scrolled, txt(r));
+  // --- request: the tab's own site only ---
+  r = await call("request", { path: "/api/echo?x=1", tabId });
+  check("request: GET on the tab's site carries its cookies, HttpOnly ones too", !r.isError && /^HTTP 200/.test(txt(r)) && /"method":"GET"/.test(txt(r)) && /sid=parity/.test(txt(r)), txt(r).slice(0, 300));
+  r = await call("request", { path: "/api/echo", method: "POST", body: '{"a":1}', headers: { "X-Test": "yes" }, tabId });
+  check("request: POST sends the body, a JSON content type by default and extra headers", !r.isError && /"method":"POST"/.test(txt(r)) && /a\\":1/.test(txt(r)) && /"type":"application\/json"/.test(txt(r)) && /"custom":"yes"/.test(txt(r)), txt(r).slice(0, 300));
+  r = await call("request", { path: "/api/missing", tabId });
+  check("request: an error status is reported, not thrown", !r.isError && /^HTTP 404/.test(txt(r)), txt(r).slice(0, 120));
+  r = await call("request", { path: `http://localhost:${PAGE_PORT}/api/echo`, tabId });
+  check("request: another origin is refused", r.isError && /Only the tab's own site/.test(txt(r)), txt(r));
+  r = await call("request", { path: "/api/away", tabId });
+  check("request: a redirect to another origin is not shown", r.isError && !/"method"/.test(txt(r)), txt(r));
+  r = await call("request", { path: "/api/echo", headers: { Authorization: "Bearer x" }, tabId });
+  check("request: the Authorization header can't be set", r.isError && /Authorization header can't be set/.test(txt(r)), txt(r));
   const t0 = Date.now();
   for (let i = 0; i < 20; i++) await call("read_page", { tabId });
   const per = (Date.now() - t0) / 20;

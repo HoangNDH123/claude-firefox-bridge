@@ -426,11 +426,13 @@ commands.local_config = async () => {
 // Page-level commands handled by content.js
 for (const c of ["read_page", "get_page_text", "find"]) commands[c] = async (args) => collect(await pageTab(args.tabId), c, args);
 for (const c of ["click", "type", "key", "form_input", "drag"]) commands[c] = async (args) => act(await pageTab(args.tabId), c, args);
-for (const c of ["scroll", "hover", "scroll_to"]) commands[c] = async (args) => (await pageCmd(await pageTab(args.tabId), c, args)).result;
+for (const c of ["scroll", "hover", "scroll_to", "request"]) commands[c] = async (args) => (await pageCmd(await pageTab(args.tabId), c, args)).result;
 
 function summarize(cmd, args, result) {
   const a = { ...args };
   if (typeof a.text === "string") a.text = `(${a.text.length} characters)`; // never store what was typed
+  if (typeof a.body === "string") a.body = `(${a.body.length} characters)`; // nor what was sent
+  if (a.headers && typeof a.headers === "object") a.headers = Object.keys(a.headers); // header names only
   let s = JSON.stringify(a);
   if (s === "{}") s = "";
   if (cmd === "screenshot" && result) s += ` → ${result.width}x${result.height}`;

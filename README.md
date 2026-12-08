@@ -14,7 +14,7 @@ It has two parts that talk to each other only on your computer:
 
 ## Install
 
-You need Firefox 115 or newer, and Node.js 18 or newer on your computer, because the plugin runs a small local program with `node`.
+You need Firefox 140 or newer, and Node.js 18 or newer on your computer, because the plugin runs a small local program with `node`.
 
 1. **Firefox add-on:** install **Claude MCP Connect** from addons.mozilla.org, or open the signed `.xpi` from the [latest release](https://github.com/thriftshoppin/claude-firefox-bridge/releases) in Firefox. Click **Add**. Firefox asks whether to allow it in private windows. That's off by default, and you can leave it off.
 2. **Copy the connection code:** a welcome page opens and copies the code for you. You can copy it again any time: click the Claude MCP Connect icon in Firefox's toolbar, then **Copy connection code**. If the icon is hidden, open the puzzle-piece Extensions menu.
@@ -64,6 +64,7 @@ Claude starts the bridge when it needs it and stops it when it closes. There's n
 | `scroll` | Scrolls the page or an element | Scrolls |
 | `scroll_to` | Scrolls an element into view | Scrolls |
 | `form_input` | Sets a select, checkbox or radio | Yes |
+| `request` | Calls the API of the tab's own site (same origin only) with your sign-in | Whatever the call changes |
 | `open_local` | Opens a file from a folder you approved in the add-on (Local folders, off by default) in a new tab | Opens a tab |
 | `batch` | Runs several of these tools in order in one call, stopping at the first error | Whatever its steps change |
 | `wait` | Waits up to 10 seconds | No |

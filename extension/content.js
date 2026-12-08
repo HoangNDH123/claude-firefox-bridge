@@ -744,9 +744,33 @@
     });
   }
 
+  // Calls the tab's own site the way the page's scripts do: same cookies, same CORS rules. Never another site.
+  async function request({ method = "GET", path, body, headers = {} }) {
+    const url = new URL(path, location.href);
+    if (url.origin !== location.origin) throw new Error(`Only the tab's own site (${location.origin}) can be called, not ${url.origin}. Open a tab on that site first.`);
+    const names = Object.keys(headers);
+    const bad = names.find((k) => /^(cookie|authorization|host)$/i.test(k));
+    if (bad) throw new Error(`The ${bad} header can't be set. The browser sends the tab's own cookies.`);
+    const h = { ...headers };
+    if (body != null && !names.some((k) => /^content-type$/i.test(k))) h["Content-Type"] = "application/json";
+    // content.fetch is the page's own fetch; plain fetch in a content script has the add-on's cross-site rights
+    const pageFetch = typeof content !== "undefined" && content.fetch ? content.fetch.bind(content) : null;
+    if (!pageFetch) throw new Error("This page doesn't allow requests from the add-on.");
+    const init = { method, headers: h, credentials: "same-origin" };
+    if (body != null) init.body = String(body);
+    const res = await pageFetch(url.href, cloneInto(init, content));
+    if (new URL(res.url).origin !== location.origin) throw new Error(`The request was redirected to another site (${new URL(res.url).origin}); its reply is not shown.`);
+    const type = res.headers.get("content-type") || "";
+    const head = `HTTP ${res.status} ${res.statusText}`.trim() + `\ncontent-type: ${type || "(none)"}` + (res.redirected ? `\nredirected to: ${res.url}` : "");
+    if (/^(image|audio|video|font)\/|octet-stream|pdf|zip/i.test(type)) return `${head}\n\n(binary body not shown)`;
+    const text = await res.text();
+    const MAX = 100000;
+    return `${head}\n\n${text.length > MAX ? `${text.slice(0, MAX)}\n[cut: ${text.length} characters in all]` : text}`;
+  }
+
   const handlers = {
     viewport: () => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio, scrollX, scrollY }),
-    read_page, get_page_text, find, click, hover, drag, scroll_to, type, key, scroll, form_input, settle,
+    read_page, get_page_text, find, click, hover, drag, scroll_to, type, key, scroll, form_input, settle, request,
   };
 
   browser.runtime.onMessage.addListener((msg) => {

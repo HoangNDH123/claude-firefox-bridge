@@ -2,6 +2,12 @@
 
 All notable changes to Firefox MCP Connect (the Claude plugin and its bridge) and Claude MCP Connect (the Firefox add-on).
 
+## Plugin 1.0.11 and add-on 1.0.13 (calling a site's API)
+
+- **New tool `request`.** It sends an HTTP request from a tab to that tab's own site, as the page's scripts do, so the call carries the user's sign-in cookies. Another origin is refused, also after a redirect. The `Cookie`, `Authorization` and `Host` headers can't be set. The reply is the status, the content type and up to 100,000 characters of the body.
+- **Firefox 140 or newer is required** (142 on Android), up from 115. The manifest's data-collection declaration needs that version, and the lint warned about the mismatch.
+- The action log records the method, the path, the header names and the body's length, never the body or header values.
+
 ## Plugin 1.0.10 and add-on 1.0.11 (sticky headers, batch replies)
 
 - **A click by ref gets out from under a sticky header.** When something unrelated lies on top of the ref although it is in view, the ref is moved to the middle of the view and checked again before the click. If it is still covered, the click goes to what is on top, as before, and the reply says so.
