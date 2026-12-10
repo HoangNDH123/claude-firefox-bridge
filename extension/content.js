@@ -751,7 +751,19 @@
     const names = Object.keys(headers);
     const bad = names.find((k) => /^(cookie|authorization|host)$/i.test(k));
     if (bad) throw new Error(`The ${bad} header can't be set. The browser sends the tab's own cookies.`);
-    const h = { ...headers };
+    const h = {};
+    for (const k of names) {
+      const v = headers[k];
+      if (v && typeof v === "object") {
+        // { fromCookie: name }: the CSRF pattern, where a header must repeat a cookie the page's scripts can read.
+        // The value goes into the request only; it is never returned. HttpOnly cookies are not in document.cookie.
+        const name = String(v.fromCookie || "");
+        const hit = name && document.cookie.split("; ").find((c) => c.startsWith(`${name}=`));
+        if (!hit) throw new Error(`No cookie named "${name}" that this page's scripts can read (HttpOnly cookies can't be copied into a header).`);
+        const raw = hit.slice(name.length + 1);
+        try { h[k] = decodeURIComponent(raw); } catch (e) { h[k] = raw; }
+      } else h[k] = String(v);
+    }
     if (body != null && !names.some((k) => /^content-type$/i.test(k))) h["Content-Type"] = "application/json";
     // content.fetch is the page's own fetch; plain fetch in a content script has the add-on's cross-site rights
     const pageFetch = typeof content !== "undefined" && content.fetch ? content.fetch.bind(content) : null;

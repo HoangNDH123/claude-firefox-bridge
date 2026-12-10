@@ -84,7 +84,7 @@ const srv = http.createServer((q, s) => {
     });
     return;
   }
-  s.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Set-Cookie": "sid=parity; HttpOnly" });
+  s.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Set-Cookie": ["sid=parity; HttpOnly", "csrf=tok%3D1"] });
   s.end(q.url.startsWith("/frame") ? frame : q.url.startsWith("/page2") ? "<title>Page two</title><h1>PAGE TWO ARRIVED</h1>" : page);
 });
 await new Promise((r) => srv.listen(PAGE_PORT, "127.0.0.1", r));
@@ -237,6 +237,10 @@ try {
   check("request: another origin is refused", r.isError && /Only the tab's own site/.test(txt(r)), txt(r));
   r = await call("request", { path: "/api/away", tabId });
   check("request: a redirect to another origin is not shown", r.isError && !/"method"/.test(txt(r)), txt(r));
+  r = await call("request", { path: "/api/echo", method: "POST", body: "{}", headers: { "X-Test": { fromCookie: "csrf" } }, tabId });
+  check("request: a header can be filled from a readable cookie, URL-decoded", !r.isError && /"custom":"tok=1"/.test(txt(r)), txt(r).slice(0, 300));
+  r = await call("request", { path: "/api/echo", headers: { "X-Test": { fromCookie: "sid" } }, tabId });
+  check("request: an HttpOnly cookie can't be copied into a header", r.isError && /HttpOnly/.test(txt(r)) && !/parity/.test(txt(r)), txt(r));
   r = await call("request", { path: "/api/echo", headers: { Authorization: "Bearer x" }, tabId });
   check("request: the Authorization header can't be set", r.isError && /Authorization header can't be set/.test(txt(r)), txt(r));
   const t0 = Date.now();

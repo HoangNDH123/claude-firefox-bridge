@@ -2,6 +2,10 @@
 
 All notable changes to Firefox MCP Connect (the Claude plugin and its bridge) and Claude MCP Connect (the Firefox add-on).
 
+## Plugin 1.0.12 and add-on 1.0.14 (CSRF headers for `request`)
+
+- **A header can be filled from a cookie.** Many sites refuse a write unless a header repeats a cookie, such as `X-XSRF-TOKEN` and the `XSRF-TOKEN` cookie. Pass the header as `{ "fromCookie": "XSRF-TOKEN" }` and the add-on copies the URL-decoded cookie into it. The value goes into the request only and is never returned. Only cookies the page's own scripts can read are available, so an HttpOnly session cookie can't be copied.
+
 ## Plugin 1.0.11 and add-on 1.0.13 (calling a site's API)
 
 - **New tool `request`.** It sends an HTTP request from a tab to that tab's own site, as the page's scripts do, so the call carries the user's sign-in cookies. Another origin is refused, also after a redirect. The `Cookie`, `Authorization` and `Host` headers can't be set. The reply is the status, the content type and up to 100,000 characters of the body.

@@ -46,7 +46,7 @@ function fakeExt(code, { origin = EXT_ORIGIN, port = PORT, legacy = false } = {}
         if (legacy) return;
         const cnonce = crypto.randomBytes(32).toString("hex");
         expectedProof = crypto.createHmac("sha256", code).update(`server|${m.nonce}|${cnonce}`).digest("hex");
-        ws.send(JSON.stringify({ type: "hello", v: 2, cnonce, proof: crypto.createHmac("sha256", code).update(`client|${m.nonce}|${cnonce}`).digest("hex"), version: "1.0.13", configSource: "selftest" }));
+        ws.send(JSON.stringify({ type: "hello", v: 2, cnonce, proof: crypto.createHmac("sha256", code).update(`client|${m.nonce}|${cnonce}`).digest("hex"), version: "1.0.14", configSource: "selftest" }));
         return;
       }
       if (m.type === "welcome") return resolve({ ws, accepted: true, serverProved: legacy ? null : m.proof === expectedProof });
@@ -104,7 +104,7 @@ check("right code from the add-on accepted", good.accepted);
 check("login v2: the bridge proves it knows the code before the add-on trusts it", good.serverProved === true);
 {
   const st = JSON.parse(txt(await client.callTool({ name: "connection_status", arguments: {} })));
-  check("status: reports bridge and add-on versions, secure login, up to date", st.bridge_version === "1.0.11" && st.connected && st.addon_version === "1.0.13" && /secure/.test(st.addon_login) && st.addon_up_to_date === true, JSON.stringify(st).slice(0, 120));
+  check("status: reports bridge and add-on versions, secure login, up to date", st.bridge_version === "1.0.12" && st.connected && st.addon_version === "1.0.14" && /secure/.test(st.addon_login) && st.addon_up_to_date === true, JSON.stringify(st).slice(0, 120));
 }
 const legacyExt = await fakeExt(CODE, { legacy: true });
 check("old add-on login (1.0.3 and earlier) still accepted during the transition", legacyExt.accepted);
@@ -224,7 +224,7 @@ r = await client2.callTool({ name: "tabs_list", arguments: {} });
 check("relay copy routes calls through the primary", !r.isError && txt(r).includes('"tabId": 7'));
 {
   const st = JSON.parse(txt(await client2.callTool({ name: "connection_status", arguments: {} })));
-  check("status from a relay copy reports the primary's add-on connection", st.connected && st.addon_version === "1.0.13" && st.this_copy_role === "relay", JSON.stringify(st).slice(0, 100));
+  check("status from a relay copy reports the primary's add-on connection", st.connected && st.addon_version === "1.0.14" && st.this_copy_role === "relay", JSON.stringify(st).slice(0, 100));
 }
 r = await client2.callTool({ name: "screenshot", arguments: {} });
 check("relay copy returns the screenshot image", !r.isError && r.content[0].type === "image");
